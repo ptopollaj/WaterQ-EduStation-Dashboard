@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="sq">
+<head>
+<meta charset="utf-8" />
+<title>WaterQ EduStation — Gauge + Grafika</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  :root{--primary:#16a085;--bg:#f4f6f9;--card:#fff;--muted:#6b7280}
+  body{margin:0;font-family:Inter,Arial,Helvetica,sans-serif;background:var(--bg);color:#111}
+  header{padding:10px 14px;background:#0b57a4;color:#fff;display:flex;align-items:center;gap:12px}
+  header h1{font-size:18px;margin:0}
+  header p{margin:0;font-size:13px;opacity:0.95}
+  .toolbar{display:flex;gap:8px;padding:10px 12px;align-items:center;flex-wrap:wrap;background:transparent}
+  .toolbar button, .toolbar select, .toolbar .preset {background:var(--primary);color:#fff;border:0;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:13px}
+  .toolbar select{background:#fff;color:#111;border:1px solid #ddd;padding:7px 10px}
+  .toolbar .muted{color:var(--muted);font-size:13px;margin-right:6px}
+  .layout{padding:12px;display:flex;gap:12px;flex-wrap:wrap}
+  .col-left{flex:1 1 420px;min-width:320px}
+  .gauges{display:flex;flex-wrap:nowrap;gap:10px;padding:10px;background:var(--card);border-radius:10px;box-shadow:0 4px 14px rgba(10,10,20,0.06)}
+  .gcard{flex:1;min-width:140px;background:#fff;padding:10px;border-radius:10px;text-align:center;box-shadow:0 2px 6px rgba(10,10,20,0.05)}
+  .gcard h4{font-size:13px;margin:6px 0}
+  .gval{font-weight:700;font-size:1.1rem;margin-top:-70px;color:#111}
+  .gstatus{font-weight:700;margin-top:6px;font-size:0.9rem}
+  .col-right{flex:2 1 680px;min-width:320px}
+  .charts-panel{background:var(--card);padding:10px;border-radius:10px;box-shadow:0 4px 14px rgba(10,10,20,0.06)}
+  .chart-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+  .chart-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .chart-box{background:#fff;padding:8px;border-radius:8px;box-shadow:0 2px 8px rgba(10,10,20,0.04)}
+  canvas{width:100% !important;height:220px !important}
+  .full-width canvas{height:360px !important}
+  @media(max-width:900px){ .layout{flex-direction:column} .chart-grid{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>WaterQ EduStation Dashboard</h1>
+    <p>Gauge + Status | Grafika interaktive — periudha X</p>
+  </div>
+</header>
+
+<div class="toolbar">
+  <div class="muted">Pamja:</div>
+  <button id="btnGauges">🕹️ Gauge + Numra</button>
+  <button id="btnCharts">📈 Grafika</button>
+  <div style="width:12px"></div>
+  <div class="muted">Preset:</div>
+  <button class="preset" data-preset="all">Të gjitha</button>
+  <button class="preset" data-preset="meteo">Temperatura & Turbidity</button>
+  <button class="preset" data-preset="water">TDS & pH</button>
+  <div style="width:12px"></div>
+  <div class="muted">Zgjidhje:</div>
+  <select id="selAdvanced" multiple size="1" style="min-width:220px"></select>
+  <div style="width:12px"></div>
+  <div class="muted">Periudha:</div>
+  <select id="selInterval">
+    <option value="1D">1 Ditë</option>
+    <option value="7D" selected>7 Ditë</option>
+    <option value="30D">30 Ditë</option>
+  </select>
+  <div style="flex:1"></div>
+  <button id="btnApply" style="background:#0b57a4">Apliko</button>
+</div>
+
+<div class="layout">
+  <div class="col-left">
+    <div class="gauges" id="gaugesContainer"></div>
+  </div>
+  <div class="col-right">
+    <div class="charts-panel">
+      <div class="chart-controls">
+        <div class="muted">Grafiket shfaqen 2×2 (<=4). Zgjidh deri në 4 për krahasim</div>
+      </div>
+      <div id="chartGrid" class="chart-grid">
+        <div class="chart-box"><canvas id="chart0"></canvas></div>
+        <div class="chart-box"><canvas id="chart1"></canvas></div>
+        <div class="chart-box"><canvas id="chart2"></canvas></div>
+        <div class="chart-box"><canvas id="chart3"></canvas></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CHANNEL_ID = "3154721";
+const READ_KEY = "5MIHIEIYJNVJ9G7Y";
+const SENSORS = [
+  {key:'field1',name:'Temperatura',unit:'°C'},
+  {key:'field2',name:'Turbidity',unit:'%'},
+  {key:'field3',name:'TDS',unit:'ppm'},
+  {key:'field4',name:'pH',unit:'pH'}
+];
+const Y_RANGES = {'Temperatura':{min:0,max:60},'Turbidity':{min:0,max:100},'TDS':{min:0,max:1200},'pH':{min:0,max:14}};
+const COLORS = ['#1f77b4','#ff7f0e','#2ca02c','#d62728'];
+function thingspeakURL(results){return`https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?api_key=${READ_KEY}&results=${results}`;}
+
+function getGaugeColor(val,index){
+  if(index===1){ // Turbidity
+    if(val<10) return '#8e44ad';
+    if(val<40) return '#e74c3c';
+    if(val<70) return '#f1c40f';
+    if(val<90) return '#2ecc71';
+    return '#00ffff';
+  }
+  if(index===3){ // pH
+    if(val<6.5) return '#e74c3c';
+    if(val<=8.5) return '#2ecc71';
+    return '#3498db';
+  }
+  switch(index){
+    case 0: return val<10? '#8e44ad':val<15?'#e74c3c':val<20?'#f1c40f':val<25?'#2ecc71':val<30?'#f1c40f':val<50?'#e74c3c':'#8e44ad';
+    case 2: return val<150?'#00ffff':val<200?'#2ecc71':val<500?'#f1c40f':val<1000?'#e74c3c':'#8e44ad';
+    default: return '#16a085';
+  }
+}
+
+function getGaugeStatusShort(val,index){
+  if(index===3){ // pH tekstual
+    if(val<6.5) return {t:'Aciditet',c:'#e74c3c'};
+    if(val<=8.5) return {t:'Normal',c:'#2ecc71'};
+    return {t:'Alkaline',c:'#3498db'};
+  }
+  const color = getGaugeColor(val,index);
+  if(color=='#2ecc71' || color=='#00ffff') return {t:'Mirë',c:color};
+  if(color=='#f1c40f') return {t:'Moderate',c:color};
+  if(color=='#e74c3c') return {t:'Keq',c:color};
+  if(color=='#8e44ad') return {t:'Sh.Keq',c:color};
+  return {t:'—',c:'#16a085'};
+}
+
+async function renderGauges(){
+  try{
+    const res = await fetch(thingspeakURL(1));
+    const j = await res.json();
+    const f = j.feeds[0];
+    const c = document.getElementById('gaugesContainer');
+    c.innerHTML='';
+    SENSORS.forEach((s,i)=>{
+      const val = f[s.key]?parseFloat(f[s.key]):0;
+      const st = getGaugeStatusShort(val,i);
+      const color = getGaugeColor(val,i);
+      const d = document.createElement('div');
+      d.className='gcard';
+      d.innerHTML=`<h4>${s.name}</h4>
+      <canvas id="g${i}"></canvas>
+      <div class="gval">${val.toFixed(1)} ${s.unit}</div>
+      <div class="gstatus" style="color:${st.c}">${st.t}</div>`;
+      c.appendChild(d);
+      new Chart(document.getElementById(`g${i}`).getContext('2d'),{
+        type:'doughnut',
+        data:{labels:['Vlera','Mbetur'],datasets:[{data:[val,Y_RANGES[s.name].max-val],backgroundColor:[color,'#ecf0f1'],borderWidth:0}]},
+        options:{rotation:-90,circumference:180,cutout:'70%',plugins:{legend:{display:false},tooltip:{enabled:false}}}
+      });
+    });
+  }catch(e){console.error(e);}
+}
+
+async function renderCharts(selected,interval){
+  if(!selected||!selected.length) selected=[0,1,2,3];
+  const results=interval==='1D'?288:interval==='7D'?2016:8640;
+  const res=await fetch(thingspeakURL(results));
+  const j=await res.json(); const feeds=j.feeds||[];
+  const labels=feeds.map(f=>new Date(f.created_at).toLocaleString('sq-AL',{hour:'2-digit',day:'2-digit',month:'2-digit'}));
+  const charts=document.querySelectorAll('canvas[id^="chart"]');
+  charts.forEach(c=>{if(window[c.id]){window[c.id].destroy();}});
+  selected.forEach((idx,i)=>{
+    const s=SENSORS[idx]; const data=feeds.map(f=>parseFloat(f[s.key])||NaN);
+    const ctx=charts[i].getContext('2d');
+    window[charts[i].id]=new Chart(ctx,{type:'line',data:{labels,datasets:[{label:`${s.name} ${s.unit}`,data,borderColor:COLORS[idx],tension:0.3,fill:false}]},
+      options:{responsive:true,plugins:{legend:{display:true,position:'bottom'}},scales:{y:{min:Y_RANGES[s.name].min,max:Y_RANGES[s.name].max}}}});
+  });
+}
+
+function init(){
+  const s=document.getElementById('selAdvanced');
+  SENSORS.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.text=x.name;s.appendChild(o);});
+  renderGauges(); setInterval(renderGauges,60000);
+  renderCharts([0,1,2,3],'7D');
+}
+init();
+</script>
+</body>
+</html>
